@@ -954,13 +954,17 @@ Tip for best results:
           const total = currentPdfDoc.numPages;
           const start = Math.max(1, parseInt(pageStartInput.value, 10) || 1);
           const end = Math.min(total, parseInt(pageEndInput.value, 10) || total);
-          const count = Math.max(1, end - start + 1);
+          const pages = [];
+          for (let p = start; p <= end; p++) pages.push(p);
+          const count = Math.max(1, pages.length);
+          const results = new Array(count);
+          let completed = 0;
 
-          for (let p = start; p <= end; p++) {
-            if (stopRequested) break;
-            const pctBase = ((p - start) / count) * 100;
-            setProgress(pctBase, `Processing page ${p} of ${end}...`);
+          // Pre-warm parallel OCR scheduler if needed
+          if (currentMode === "ocr") await ensureOcrScheduler();
 
+          const processPage = async (p, idx) => {
+            if (stopRequested) return;
             let text = "";
             let canvas = null;
             let method = "PDF Text";
@@ -970,10 +974,8 @@ Tip for best results:
               const tc = await page.getTextContent();
               text = extractLayoutText(tc, optTables.checked);
 
-              // Only render canvas & run OCR if page looks scanned (huge speedup for typed PDFs!)
               if (text.replace(/\s+/g, "").length < 40) {
                 method = "OCR Fallback";
-                setProgress(pctBase + (100 / count) * 0.4, `Page ${p} looks scanned — running OCR...`);
                 const hiCanvas = await renderPdfPage(p, 2.0);
                 addPreview(hiCanvas, `Page ${p} / ${total} (OCR)`);
                 const prep = preprocessForOcr(hiCanvas);
@@ -987,27 +989,37 @@ Tip for best results:
               addPreview(canvas, `Page ${p} / ${total} (OCR)`);
               const prep = preprocessForOcr(canvas);
               const sched = await ensureOcrScheduler();
-              setProgress(pctBase + (100 / count) * 0.4, `Running parallel OCR on page ${p}...`);
               const res = await sched.addJob("recognize", prep);
               text = res.data.text || "";
             } else if (currentMode === "ai") {
               method = "AI Vision";
               canvas = await renderPdfPage(p, 1.8);
               addPreview(canvas, `Page ${p} / ${total} (AI Vision)`);
-              setProgress(pctBase + (100 / count) * 0.4, `Transcribing page ${p} with Gemini Vision...`);
               const b64 = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
               text = await callGeminiVision(b64, `Page ${p}`, "image/jpeg");
             }
 
             text = cleanText(text);
-            const block = optPageHeaders.checked
+            results[idx] = optPageHeaders.checked
               ? `=== PAGE ${p} / ${total} (${method}) ===\n${text}`
               : text;
-            parts.push(block);
-            outputEl.value = parts.join("\n\n");
+            completed++;
+            outputEl.value = results.filter(Boolean).join("\n\n");
             updateStats();
-            setProgress(((p - start + 1) / count) * 100, `Done page ${p} of ${end}`);
-          }
+            setProgress((completed / count) * 100, `Done ${completed} / ${count} pages (parallel)...`);
+          };
+
+          // Run multiple pages simultaneously (splits work across workers)
+          const concurrency = currentMode === "ai" ? 3 : currentMode === "ocr" ? numWorkers : 2;
+          let nextIdx = 0;
+          const runWorker = async () => {
+            while (nextIdx < count && !stopRequested) {
+              const i = nextIdx++;
+              await processPage(pages[i], i);
+            }
+          };
+          setProgress(5, `Starting ${Math.min(concurrency, count)} parallel workers...`);
+          await Promise.all(Array.from({ length: Math.min(concurrency, count) }, runWorker));
         } else {
           // Single Image file
           setProgress(20, "Loading image...");
