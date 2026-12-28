@@ -928,23 +928,28 @@ Tip for best results:
       updateStats();
 
       let ocrScheduler = null;
+      let ocrSchedulerPromise = null;
       const numWorkers = 4;
       const ensureOcrScheduler = async () => {
-        if (ocrScheduler) return ocrScheduler;
-        setProgress(5, `Starting ${numWorkers} parallel OCR workers...`);
-        ocrScheduler = Tesseract.createScheduler();
-        const workers = await Promise.all(
-          Array.from({ length: numWorkers }, async () => {
-            const w = await Tesseract.createWorker(ocrLangSelect.value, 1);
-            await w.setParameters({
-              tessedit_pageseg_mode: "3",
-              preserve_interword_spaces: "1"
-            });
-            return w;
-          })
-        );
-        workers.forEach((w) => ocrScheduler.addWorker(w));
-        return ocrScheduler;
+        if (ocrSchedulerPromise) return ocrSchedulerPromise;
+        ocrSchedulerPromise = (async () => {
+          setProgress(5, `Starting ${numWorkers} parallel OCR workers...`);
+          const sched = Tesseract.createScheduler();
+          const workers = await Promise.all(
+            Array.from({ length: numWorkers }, async () => {
+              const w = await Tesseract.createWorker(ocrLangSelect.value, 1);
+              await w.setParameters({
+                tessedit_pageseg_mode: "3",
+                preserve_interword_spaces: "1"
+              });
+              return w;
+            })
+          );
+          workers.forEach((w) => sched.addWorker(w));
+          ocrScheduler = sched;
+          return sched;
+        })();
+        return ocrSchedulerPromise;
       };
 
       try {
