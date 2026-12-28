@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pdf2Txt — Smart PDF, OCR & Handwriting to TXT</title>
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- Tesseract.js (Browser OCR) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #131823;
+      --surface-2: #1a2130;
+      --border: #263044;
+      --text: #e6ecf5;
+      --muted: #8b9bb4;
+      --accent: #4f8cff;
+      --accent-hover: #3b78e7;
+      --accent-soft: rgba(79, 140, 255, 0.14);
+      --ok: #2ecc71;
+      --warn: #f5a623;
+      --err: #ff5c5c;
+      --radius: 12px;
+      --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    .app {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #4f8cff, #7c5cff);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: -0.5px;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(79, 140, 255, 0.3);
+    }
+
+    h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+    .subtitle { font-size: 13px; color: var(--muted); }
+
+    .badge {
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 920px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 26px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: 0.18s ease;
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .dropzone:hover, .dropzone.drag {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .drop-icon { font-size: 32px; margin-bottom: 8px; }
+    .drop-main { font-size: 14px; font-weight: 600; }
+    .drop-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .file-pill {
+      display: none;
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .file-pill.show { display: flex; }
+    .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+    .field { margin-top: 14px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+      font-weight: 500;
+    }
+
+    select, input[type="text"], input[type="password"], input[type="number"] {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+
+    select:focus, input:focus { border-color: var(--accent); }
+
+    .mode-pills {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .mode-btn {
+      padding: 9px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+      text-align: center;
+    }
+
+    .mode-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .mode-hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface-2);
+      border-radius: 8px;
+      padding: 8px 10px;
+      border-left: 3px solid var(--accent);
+    }
+
+    .checks {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 8px;
+    }
+
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .check input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+    .row2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    button.primary, button.secondary, button.danger {
+      border: none;
+      border-radius: 9px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      flex: 1;
+    }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.secondary:hover:not(:disabled) { border-color: var(--accent); }
+    button.secondary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.danger {
+      background: rgba(255, 92, 92, 0.15);
+      color: var(--err);
+      border: 1px solid rgba(255, 92, 92, 0.35);
+    }
+
+    .progress-wrap {
+      margin-top: 14px;
+      display: none;
+    }
+    .progress-wrap.show { display: block; }
+
+    .progress-bar {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #4f8cff, #7c5cff);
+      transition: width 0.2s ease;
+    }
+
+    .status-line {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--surface-2);
+      padding: 4px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+
+    .tab {
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border: none;
+      background: transparent;
+    }
+
+    .tab.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .stats {
+      display: flex;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+
+    .stats strong { color: var(--text); }
+
+    textarea#output {
+      width: 100%;
+      height: 540px;
+      background: #0d111a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      padding: 14px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+    }
+
+    textarea#output:focus { border-color: var(--accent); }
+
+    .preview-pane {
+      display: none;
+      height: 540px;
+      overflow-y: auto;
+      background: #0d111a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      gap: 12px;
+      flex-direction: column;
+    }
+
+    .preview-pane.show { display: flex; }
+
+    .preview-page {
+      background: #fff;
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+      flex-shrink: 0;
+    }
+
+    .preview-page canvas, .preview-page img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .preview-label {
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+      padding: 4px 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .ai-box {
+      display: none;
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 8px;
+      background: rgba(124, 92, 255, 0.08);
+      border: 1px solid rgba(124, 92, 255, 0.35);
+    }
+
+    .ai-box.show { display: block; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--surface-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    .tiny-link { color: var(--accent); text-decoration: none; font-size: 11.5px; }
+    .tiny-link:hover { text-decoration: underline; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <div class="logo">P2T</div>
+        <div>
+          <h1>Pdf2Txt Studio</h1>
+          <div class="subtitle">Convert any PDF (typed, scanned, tables, diagrams, or handwritten) into clean, AI-ready TXT</div>
+        </div>
+      </div>
+      <div class="badge">Single-File App · Works Locally in Browser</div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT CONTROLS -->
+      <div class="card">
+        <div class="card-title">
+          <span>1. Upload File</span>
+          <span id="pageCountBadge" style="color: var(--accent);"></span>
+        </div>
+
+        <div class="dropzone" id="dropzone">
+          <div class="drop-icon">📄</div>
+          <div class="drop-main">Drop PDF or Image here</div>
+          <div class="drop-sub">or click to browse (.pdf, .png, .jpg, .webp)</div>
+          <input type="file" id="fileInput" accept=".pdf,image/*" hidden />
+        </div>
+
+        <div class="file-pill" id="filePill">
+          <span class="file-name" id="fileName"></span>
+          <button class="secondary" id="clearFileBtn" style="padding: 4px 8px; font-size: 11px;">Clear</button>
+        </div>
+
+        <div class="field">
+          <label>2. Parsing Engine</label>
+          <div class="mode-pills">
+            <button class="mode-btn active" data-mode="auto">Auto Hybrid</button>
+            <button class="mode-btn" data-mode="ocr">Deep OCR</button>
+            <button class="mode-btn" data-mode="ai">AI Vision</button>
+          </div>
+          <div class="mode-hint" id="modeHint">
+            Fast layout-aware text & table extraction via <b>PDF.js</b>. Automatically falls back to <b>OCR</b> on scanned/image pages.
+          </div>
+        </div>
+
+        <!-- OCR Language -->
+        <div class="field" id="ocrLangField">
+          <label>OCR Language (used for scanned pages / Deep OCR)</label>
+          <select id="ocrLang">
+            <option value="eng">English (eng)</option>
+            <option value="hin">Hindi (hin)</option>
+            <option value="eng+hin">English + Hindi</option>
+            <option value="spa">Spanish (spa)</option>
+            <option value="fra">French (fra)</option>
+            <option value="deu">German (deu)</option>
+            <option value="ara">Arabic (ara)</option>
+            <option value="chi_sim">Chinese Simplified</option>
+            <option value="jpn">Japanese</option>
+            <option value="rus">Russian</option>
+          </select>
+        </div>
+
+        <!-- AI Vision Box -->
+        <div class="ai-box" id="aiBox">
+          <div style="font-size: 12px; font-weight: 600; margin-bottom: 6px; color: #c4b5fd;">
+            Best for Handwritten Notes, Diagrams & Complex Tables
+          </div>
+          <div class="field" style="margin-top: 6px;">
+            <label>Gemini API Key (saved only in your browser)</label>
+            <input type="password" id="geminiKey" placeholder="AIza..." />
+            <a class="tiny-link" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Get a free key at Google AI Studio →</a>
+          </div>
+          <div class="field" style="margin-top: 8px;">
+            <label>Model</label>
+            <select id="geminiModel">
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Fast & Accurate)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro (Best for Hard Handwriting)</option>
+              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>3. Page Range (optional)</label>
+          <div class="row2">
+            <input type="number" id="pageStart" min="1" placeholder="From (e.g. 1)" />
+            <input type="number" id="pageEnd" min="1" placeholder="To (all)" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>4. Formatting Options</label>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="optPageHeaders" checked /> Include page headers (<code>=== PAGE 1 ===</code>)</label>
+            <label class="check"><input type="checkbox" id="optTables" checked /> Align columns & tables cleanly</label>
+            <label class="check"><input type="checkbox" id="optClean" checked /> Fix broken line wraps & extra spaces</label>
+            <label class="check"><input type="checkbox" id="optBoostContrast" checked /> Boost contrast for OCR / scans</label>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="primary" id="convertBtn" disabled>Convert to TXT</button>
+          <button class="danger hidden" id="stopBtn">Stop</button>
+        </div>
+
+        <div class="progress-wrap" id="progressWrap">
+          <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+          <div class="status-line">
+            <span id="statusText">Ready</span>
+            <span id="statusPct">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT OUTPUT -->
+      <div class="card">
+        <div class="toolbar">
+          <div class="tabs">
+            <button class="tab active" data-tab="text">Extracted TXT</button>
+            <button class="tab" data-tab="preview">Page Preview</button>
+          </div>
+          <div class="stats">
+            <span>Words: <strong id="statWords">0</strong></span>
+            <span>Chars: <strong id="statChars">0</strong></span>
+            <span>~Tokens: <strong id="statTokens">0</strong></span>
+          </div>
+        </div>
+
+        <textarea id="output" placeholder="Upload a PDF or image on the left and click 'Convert to TXT'.
+
+Tip for best results:
+• Typed PDFs → Auto Hybrid (instant & accurate)
+• Scanned PDFs → Deep OCR (runs locally in your browser)
+• Handwritten notes, diagrams, charts, math → AI Vision (Gemini API)"></textarea>
+
+        <div class="preview-pane" id="previewPane"></div>
+
+        <div class="actions" style="justify-content: flex-end; flex-wrap: wrap;">
+          <button class="secondary" id="copyBtn" disabled>Copy Text</button>
+          <button class="secondary" id="downloadMdBtn" disabled>Download .md</button>
+          <button class="primary" id="downloadTxtBtn" disabled style="flex: 0 0 auto; padding: 10px 20px;">Download .txt</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // Configure PDF.js worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    // Elements
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const filePill = document.getElementById("filePill");
+    const fileNameEl = document.getElementById("fileName");
+    const clearFileBtn = document.getElementById("clearFileBtn");
+    const pageCountBadge = document.getElementById("pageCountBadge");
+    const modeBtns = document.querySelectorAll(".mode-btn");
+    const modeHint = document.getElementById("modeHint");
+    const ocrLangField = document.getElementById("ocrLangField");
+    const aiBox = document.getElementById("aiBox");
+    const geminiKeyInput = document.getElementById("geminiKey");
+    const geminiModelSelect = document.getElementById("geminiModel");
+    const ocrLangSelect = document.getElementById("ocrLang");
+    const pageStartInput = document.getElementById("pageStart");
+    const pageEndInput = document.getElementById("pageEnd");
+    const optPageHeaders = document.getElementById("optPageHeaders");
+    const optTables = document.getElementById("optTables");
+    const optClean = document.getElementById("optClean");
+    const optBoostContrast = document.getElementById("optBoostContrast");
+    const convertBtn = document.getElementById("convertBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const progressWrap = document.getElementById("progressWrap");
+    const progressFill = document.getElementById("progressFill");
+    const statusText = document.getElementById("statusText");
+    const statusPct = document.getElementById("statusPct");
+    const outputEl = document.getElementById("output");
+    const previewPane = document.getElementById("previewPane");
+    const copyBtn = document.getElementById("copyBtn");
+    const downloadTxtBtn = document.getElementById("downloadTxtBtn");
+    const downloadMdBtn = document.getElementById("downloadMdBtn");
+    const statWords = document.getElementById("statWords");
+    const statChars = document.getElementById("statChars");
+    const statTokens = document.getElementById("statTokens");
+    const toastEl = document.getElementById("toast");
+
+    let currentFile = null;
+    let currentPdfDoc = null;
+    let currentMode = "auto";
+    let stopRequested = false;
+
+    // Load saved Gemini key
+    const savedKey = localStorage.getItem("pdf2txt_gemini_key");
+    if (savedKey) geminiKeyInput.value = savedKey;
+    geminiKeyInput.addEventListener("input", () => {
+      localStorage.setItem("pdf2txt_gemini_key", geminiKeyInput.value.trim());
+    });
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      setTimeout(() => toastEl.classList.remove("show"), 2400);
+    }
+
+    function updateStats() {
+      const text = outputEl.value;
+      const trimmed = text.trim();
+      const words = trimmed ? trimmed.split(/\s+/).length : 0;
+      const chars = text.length;
+      const tokens = Math.round(chars / 4);
+      statWords.textContent = words.toLocaleString();
+      statChars.textContent = chars.toLocaleString();
+      statTokens.textContent = tokens.toLocaleString();
+      const hasText = chars > 0;
+      copyBtn.disabled = !hasText;
+      downloadTxtBtn.disabled = !hasText;
+      downloadMdBtn.disabled = !hasText;
+    }
+
+    outputEl.addEventListener("input", updateStats);
+
+    // Tabs
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        const isText = tab.dataset.tab === "text";
+        outputEl.classList.toggle("hidden", !isText);
+        previewPane.classList.toggle("show", !isText);
+      });
+    });
+
+    // Mode switching
+    const modeHints = {
+      auto: "Fast layout-aware text & table extraction via <b>PDF.js</b>. Automatically falls back to <b>OCR</b> on scanned/image pages.",
+      ocr: "Renders every page at high resolution and runs <b>Tesseract OCR</b> locally in your browser. Good for scanned books & non-standard fonts.",
+      ai: "Sends each page image directly to <b>Gemini Vision</b> to accurately transcribe <b>handwriting, diagrams, flowcharts, math & tables</b> into structured text."
+    };
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        modeBtns.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentMode = btn.dataset.mode;
+        modeHint.innerHTML = modeHints[currentMode];
+        aiBox.classList.toggle("show", currentMode === "ai");
+        ocrLangField.classList.toggle("hidden", currentMode === "ai");
+      });
+    });
+
+    // Dropzone
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("drag");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("drag");
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files.length) handleFile(fileInput.files[0]);
+    });
+
+    clearFileBtn.addEventListener("click", () => {
+      currentFile = null;
+      currentPdfDoc = null;
+      fileInput.value = "";
+      filePill.classList.remove("show");
+      pageCountBadge.textContent = "";
+      convertBtn.disabled = true;
+      previewPane.innerHTML = "";
+    });
+
+    async function handleFile(file) {
+      currentFile = file;
+      currentPdfDoc = null;
+      fileNameEl.textContent = `${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+      filePill.classList.add("show");
+      previewPane.innerHTML = "";
+
+      if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+        try {
+          const buf = await file.arrayBuffer();
+          currentPdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+          pageCountBadge.textContent = `${currentPdfDoc.numPages} page${currentPdfDoc.numPages === 1 ? "" : "s"}`;
+          pageStartInput.placeholder = "1";
+          pageEndInput.placeholder = String(currentPdfDoc.numPages);
+          convertBtn.disabled = false;
+          showToast(`Loaded PDF (${currentPdfDoc.numPages} pages)`);
+        } catch (err) {
+          showToast("Failed to load PDF: " + err.message);
+          convertBtn.disabled = true;
+        }
+      } else if (file.type.startsWith("image/")) {
+        pageCountBadge.textContent = "1 image";
+        convertBtn.disabled = false;
+        showToast("Loaded image file");
+      } else {
+        showToast("Please upload a PDF or image file.");
+        convertBtn.disabled = true;
+      }
+    }
+
+    function setProgress(pct, msg) {
+      progressFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      statusPct.textContent = `${Math.round(pct)}%`;
+      statusText.textContent = msg;
+    }
+
+    // Extract structured text from PDF.js textContent (preserves lines & table columns)
+    function extractLayoutText(textContent, alignTables) {
+      const items = textContent.items.filter((it) => it.str && it.str.length > 0);
+      if (!items.length) return "";
+
+      // Group items by Y coordinate (tolerance 3.5px)
+      const rows = [];
+      for (const it of items) {
+        const x = it.transform[4];
+        const y = it.transform[5];
+        const w = it.width || 0;
+        let row = rows.find((r) => Math.abs(r.y - y) < 3.5);
+        if (!row) {
+          row = { y, items: [] };
+          rows.push(row);
+        }
+        row.items.push({ str: it.str, x, w });
+      }
+
+      // Sort top-to-bottom (higher Y first in PDF coordinates)
+      rows.sort((a, b) => b.y - a.y);
+
+      const lines = [];
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        r.items.sort((a, b) => a.x - b.x);
+        let line = "";
+        let lastEnd = null;
+        for (const it of r.items) {
+          if (lastEnd !== null) {
+            const gap = it.x - lastEnd;
+            if (alignTables && gap > 22) {
+              line += " | ";
+            } else if (gap > 2.5) {
+              line += " ";
+            }
+          }
+          line += it.str;
+          lastEnd = it.x + it.w;
+        }
+        lines.push(line.trimEnd());
+        // Insert blank line on big vertical gap (paragraph break)
+        if (i < rows.length - 1) {
+          const vGap = rows[i].y - rows[i + 1].y;
+          if (vGap > 18) lines.push("");
+        }
+      }
+      return lines.join("\n");
+    }
+
+    function cleanText(text) {
+      if (!optClean.checked) return text;
+      return text
+        .replace(/(\w)-\n(\w)/g, "$1$2") // de-hyphenate
+        .replace(/[ \t]{2,}/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+
+    // Render PDF page to canvas
+    async function renderPdfPage(pageNum, scale = 2.0) {
+      const page = await currentPdfDoc.getPage(pageNum);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      return canvas;
+    }
+
+    // Optional grayscale + contrast boost for OCR
+    function preprocessForOcr(canvas) {
+      const copy = document.createElement("canvas");
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      const ctx = copy.getContext("2d");
+      ctx.drawImage(canvas, 0, 0);
+      if (!optBoostContrast.checked) return copy;
+      const img = ctx.getImageData(0, 0, copy.width, copy.height);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        // Contrast stretch
+        const v = gray < 128 ? Math.max(0, (gray - 20) * 1.15) : Math.min(255, (gray - 128) * 1.25 + 145);
+        d[i] = d[i + 1] = d[i + 2] = v;
+      }
+      ctx.putImageData(img, 0, 0);
+      return copy;
+    }
+
+    function addPreview(canvasOrImg, label) {
+      const wrap = document.createElement("div");
+      wrap.className = "preview-page";
+      if (canvasOrImg.tagName === "CANVAS") {
+        const clone = document.createElement("canvas");
+        clone.width = canvasOrImg.width;
+        clone.height = canvasOrImg.height;
+        clone.getContext("2d").drawImage(canvasOrImg, 0, 0);
+        wrap.appendChild(clone);
+      } else {
+        wrap.appendChild(canvasOrImg);
+      }
+      const lbl = document.createElement("div");
+      lbl.className = "preview-label";
+      lbl.textContent = label;
+      wrap.appendChild(lbl);
+      previewPane.appendChild(wrap);
+    }
+
+    async function callGeminiVision(base64Png, pageLabel) {
+      const apiKey = geminiKeyInput.value.trim();
+      if (!apiKey) throw new Error("Please enter your Gemini API key for AI Vision mode.");
+      const model = geminiModelSelect.value;
+      const prompt = [
+        "Transcribe EVERY word from this page image accurately into clean, readable plain text.",
+        "- Preserve reading order (handle multi-column layouts properly).",
+        "- Read printed text, stylized fonts, and HANDWRITING carefully.",
+        "- Convert tables into clean aligned Markdown tables using | separators.",
+        "- For any diagram, flowchart, chart, or figure, write a clear structured summary inside [DIAGRAM: ...] capturing all labels, arrows, numbers, and relationships.",
+        "- Convert mathematical formulas into clean readable notation.",
+        "- Do NOT add extra commentary, intro, or outro. Output only the transcribed page content."
+      ].join("\n");
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: "image/png", data: base64Png } }
+            ]
+          }]
+        })
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        throw new Error(`Gemini API error (${res.status}) on ${pageLabel}: ${errBody.slice(0, 200)}`);
+      }
+      const data = await res.json();
+      return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    }
+
+    // Main Convert Handler
+    convertBtn.addEventListener("click", async () => {
+      if (!currentFile) return;
+      if (currentMode === "ai" && !geminiKeyInput.value.trim()) {
+        showToast("Enter your Gemini API key first.");
+        geminiKeyInput.focus();
+        return;
+      }
+
+      stopRequested = false;
+      convertBtn.disabled = true;
+      stopBtn.classList.remove("hidden");
+      progressWrap.classList.add("show");
+      outputEl.value = "";
+      previewPane.innerHTML = "";
+      updateStats();
+
+      let ocrWorker = null;
+      const ensureOcr = async () => {
+        if (ocrWorker) return ocrWorker;
+        setProgress(progressFill.style.width.replace("%", "") || 5, "Loading OCR engine...");
+        ocrWorker = await Tesseract.createWorker(ocrLangSelect.value);
+        return ocrWorker;
+      };
+
+      try {
+        const parts = [];
+
+        if (currentPdfDoc) {
+          const total = currentPdfDoc.numPages;
+          const start = Math.max(1, parseInt(pageStartInput.value, 10) || 1);
+          const end = Math.min(total, parseInt(pageEndInput.value, 10) || total);
+          const count = Math.max(1, end - start + 1);
+
+          for (let p = start; p <= end; p++) {
+            if (stopRequested) break;
+            const pctBase = ((p - start) / count) * 100;
+            setProgress(pctBase, `Processing page ${p} of ${end}...`);
+
+            let text = "";
+            let canvas = null;
+            let method = "PDF Text";
+
+            if (currentMode === "auto") {
+              const page = await currentPdfDoc.getPage(p);
+              const tc = await page.getTextContent();
+              text = extractLayoutText(tc, optTables.checked);
+              canvas = await renderPdfPage(p, 1.5);
+              addPreview(canvas, `Page ${p} / ${total}`);
+
+              // If very little embedded text, automatically run OCR
+              if (text.replace(/\s+/g, "").length < 40) {
+                method = "OCR Fallback";
+                setProgress(pctBase + (100 / count) * 0.4, `Page ${p} looks scanned — running OCR...`);
+                const hiCanvas = await renderPdfPage(p, 2.2);
+                const prep = preprocessForOcr(hiCanvas);
+                const worker = await ensureOcr();
+                const res = await worker.recognize(prep);
+                text = res.data.text || "";
+              }
+            } else if (currentMode === "ocr") {
+              method = "Deep OCR";
+              canvas = await renderPdfPage(p, 2.2);
+              addPreview(canvas, `Page ${p} / ${total} (OCR)`);
+              const prep = preprocessForOcr(canvas);
+              const worker = await ensureOcr();
+              setProgress(pctBase + (100 / count) * 0.4, `Running OCR on page ${p}...`);
+              const res = await worker.recognize(prep);
+              text = res.data.text || "";
+            } else if (currentMode === "ai") {
+              method = "AI Vision";
+              canvas = await renderPdfPage(p, 2.0);
+              addPreview(canvas, `Page ${p} / ${total} (AI Vision)`);
+              setProgress(pctBase + (100 / count) * 0.4, `Transcribing page ${p} with Gemini Vision...`);
+              const b64 = canvas.toDataURL("image/png").split(",")[1];
+              text = await callGeminiVision(b64, `Page ${p}`);
+            }
+
+            text = cleanText(text);
+            const block = optPageHeaders.checked
+              ? `=== PAGE ${p} / ${total} (${method}) ===\n${text}`
+              : text;
+            parts.push(block);
+            outputEl.value = parts.join("\n\n");
+            updateStats();
+            setProgress(((p - start + 1) / count) * 100, `Done page ${p} of ${end}`);
+          }
+        } else {
+          // Single Image file
+          setProgress(20, "Loading image...");
+          const dataUrl = await new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = reject;
+            r.readAsDataURL(currentFile);
+          });
+          const img = new Image();
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = dataUrl;
+          });
+          const canvas = document.createElement("canvas");
+          canvas.width = img.width;
+          canvas.height = img.height;
+          canvas.getContext("2d").drawImage(img, 0, 0);
+          addPreview(canvas, currentFile.name);
+
+          let text = "";
+          if (currentMode === "ai") {
+            setProgress(50, "Transcribing image with Gemini Vision...");
+            const b64 = canvas.toDataURL("image/png").split(",")[1];
+            text = await callGeminiVision(b64, currentFile.name);
+          } else {
+            setProgress(50, "Running OCR on image...");
+            const prep = preprocessForOcr(canvas);
+            const worker = await ensureOcr();
+            const res = await worker.recognize(prep);
+            text = res.data.text || "";
+          }
+          outputEl.value = cleanText(text);
+          updateStats();
+          setProgress(100, "Complete!");
+        }
+
+        if (stopRequested) {
+          setProgress(parseFloat(progressFill.style.width) || 0, "Stopped by user.");
+          showToast("Conversion stopped.");
+        } else {
+          showToast("Conversion complete!");
+        }
+      } catch (err) {
+        console.error(err);
+        setProgress(0, "Error: " + err.message);
+        showToast("Error: " + err.message);
+      } finally {
+        if (ocrWorker) await ocrWorker.terminate();
+        convertBtn.disabled = false;
+        stopBtn.classList.add("hidden");
+      }
+    });
+
+    stopBtn.addEventListener("click", () => {
+      stopRequested = true;
+      statusText.textContent = "Stopping...";
+    });
+
+    // Copy & Download
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(outputEl.value);
+        showToast("Copied to clipboard!");
+      } catch {
+        outputEl.select();
+        document.execCommand("copy");
+        showToast("Copied to clipboard!");
+      }
+    });
+
+    function downloadFile(ext) {
+      const base = currentFile ? currentFile.name.replace(/\.[^.]+$/, "") : "converted";
+      const blob = new Blob([outputEl.value], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${base}.${ext}`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showToast(`Downloaded ${base}.${ext}`);
+    }
+
+    downloadTxtBtn.addEventListener("click", () => downloadFile("txt"));
+    downloadMdBtn.addEventListener("click", () => downloadFile("md"));
+  </script>
+</body>
+</html>
