@@ -752,18 +752,22 @@ Tip for best results:
       const items = textContent.items.filter((it) => it.str && it.str.length > 0);
       if (!items.length) return "";
 
-      // Group items by Y coordinate (tolerance 3.5px)
+      // Font-size-aware grouping by Y coordinate (prevents broken/merged lines)
       const rows = [];
       for (const it of items) {
         const x = it.transform[4];
         const y = it.transform[5];
+        const h = Math.max(6, Math.abs(it.height || it.transform[3] || 10));
         const w = it.width || 0;
-        let row = rows.find((r) => Math.abs(r.y - y) < 3.5);
+        const tol = Math.max(2, h * 0.45);
+        let row = rows.find((r) => Math.abs(r.y - y) <= Math.max(tol, r.h * 0.45));
         if (!row) {
-          row = { y, items: [] };
+          row = { y, h, items: [] };
           rows.push(row);
+        } else {
+          row.h = Math.max(row.h, h);
         }
-        row.items.push({ str: it.str, x, w });
+        row.items.push({ str: it.str, x, w, h });
       }
 
       // Sort top-to-bottom (higher Y first in PDF coordinates)
@@ -775,23 +779,26 @@ Tip for best results:
         r.items.sort((a, b) => a.x - b.x);
         let line = "";
         let lastEnd = null;
+        let lastH = r.h;
         for (const it of r.items) {
           if (lastEnd !== null) {
             const gap = it.x - lastEnd;
-            if (alignTables && gap > 22) {
+            const spaceThresh = Math.max(1.2, Math.min(lastH, it.h) * 0.22);
+            if (alignTables && gap > lastH * 2.2) {
               line += " | ";
-            } else if (gap > 2.5) {
+            } else if (gap > spaceThresh && !line.endsWith(" ") && !it.str.startsWith(" ")) {
               line += " ";
             }
           }
           line += it.str;
           lastEnd = it.x + it.w;
+          lastH = it.h;
         }
-        lines.push(line.trimEnd());
+        lines.push(line.replace(/  +/g, " ").trimEnd());
         // Insert blank line on big vertical gap (paragraph break)
         if (i < rows.length - 1) {
           const vGap = rows[i].y - rows[i + 1].y;
-          if (vGap > 18) lines.push("");
+          if (vGap > Math.max(14, r.h * 1.45)) lines.push("");
         }
       }
       return lines.join("\n");
@@ -820,20 +827,28 @@ Tip for best results:
       return canvas;
     }
 
-    // Optional grayscale + contrast boost for OCR
+    // Gentle grayscale normalization (preserves thin strokes & anti-aliasing for Tesseract 5 LSTM)
     function preprocessForOcr(canvas) {
+      if (!optBoostContrast.checked) return canvas;
       const copy = document.createElement("canvas");
       copy.width = canvas.width;
       copy.height = canvas.height;
       const ctx = copy.getContext("2d");
       ctx.drawImage(canvas, 0, 0);
-      if (!optBoostContrast.checked) return copy;
       const img = ctx.getImageData(0, 0, copy.width, copy.height);
       const d = img.data;
+      // Sample min/max luminance for gentle linear stretch
+      let min = 255, max = 0;
+      for (let i = 0; i < d.length; i += 16) {
+        const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        if (g < min) min = g;
+        if (g > max) max = g;
+      }
+      const range = Math.max(40, max - min);
+      const scale = 255 / range;
       for (let i = 0; i < d.length; i += 4) {
-        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        // Contrast stretch
-        const v = gray < 128 ? Math.max(0, (gray - 20) * 1.15) : Math.min(255, (gray - 128) * 1.25 + 145);
+        const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const v = Math.min(255, Math.max(0, (g - min) * scale));
         d[i] = d[i + 1] = d[i + 2] = v;
       }
       ctx.putImageData(img, 0, 0);
@@ -859,7 +874,7 @@ Tip for best results:
       previewPane.appendChild(wrap);
     }
 
-    async function callGeminiVision(base64Png, pageLabel) {
+    async function callGeminiVision(base64Img, pageLabel, mimeType = "image/jpeg") {
       const apiKey = geminiKeyInput.value.trim();
       if (!apiKey) throw new Error("Please enter your Gemini API key for AI Vision mode.");
       const model = geminiModelSelect.value;
@@ -881,7 +896,7 @@ Tip for best results:
           contents: [{
             parts: [
               { text: prompt },
-              { inline_data: { mime_type: "image/png", data: base64Png } }
+              { inline_data: { mime_type: mimeType, data: base64Img } }
             ]
           }]
         })
@@ -915,8 +930,12 @@ Tip for best results:
       let ocrWorker = null;
       const ensureOcr = async () => {
         if (ocrWorker) return ocrWorker;
-        setProgress(progressFill.style.width.replace("%", "") || 5, "Loading OCR engine...");
-        ocrWorker = await Tesseract.createWorker(ocrLangSelect.value);
+        setProgress(5, "Loading OCR engine...");
+        ocrWorker = await Tesseract.createWorker(ocrLangSelect.value, 1); // OEM 1 = LSTM neural net
+        await ocrWorker.setParameters({
+          tessedit_pageseg_mode: "3", // Fully automatic page segmentation
+          preserve_interword_spaces: "1"
+        });
         return ocrWorker;
       };
 
@@ -942,14 +961,13 @@ Tip for best results:
               const page = await currentPdfDoc.getPage(p);
               const tc = await page.getTextContent();
               text = extractLayoutText(tc, optTables.checked);
-              canvas = await renderPdfPage(p, 1.5);
-              addPreview(canvas, `Page ${p} / ${total}`);
 
-              // If very little embedded text, automatically run OCR
+              // Only render canvas & run OCR if page looks scanned (huge speedup for typed PDFs!)
               if (text.replace(/\s+/g, "").length < 40) {
                 method = "OCR Fallback";
                 setProgress(pctBase + (100 / count) * 0.4, `Page ${p} looks scanned — running OCR...`);
-                const hiCanvas = await renderPdfPage(p, 2.2);
+                const hiCanvas = await renderPdfPage(p, 2.0);
+                addPreview(hiCanvas, `Page ${p} / ${total} (OCR)`);
                 const prep = preprocessForOcr(hiCanvas);
                 const worker = await ensureOcr();
                 const res = await worker.recognize(prep);
@@ -957,7 +975,7 @@ Tip for best results:
               }
             } else if (currentMode === "ocr") {
               method = "Deep OCR";
-              canvas = await renderPdfPage(p, 2.2);
+              canvas = await renderPdfPage(p, 2.0);
               addPreview(canvas, `Page ${p} / ${total} (OCR)`);
               const prep = preprocessForOcr(canvas);
               const worker = await ensureOcr();
@@ -966,11 +984,11 @@ Tip for best results:
               text = res.data.text || "";
             } else if (currentMode === "ai") {
               method = "AI Vision";
-              canvas = await renderPdfPage(p, 2.0);
+              canvas = await renderPdfPage(p, 1.8);
               addPreview(canvas, `Page ${p} / ${total} (AI Vision)`);
               setProgress(pctBase + (100 / count) * 0.4, `Transcribing page ${p} with Gemini Vision...`);
-              const b64 = canvas.toDataURL("image/png").split(",")[1];
-              text = await callGeminiVision(b64, `Page ${p}`);
+              const b64 = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+              text = await callGeminiVision(b64, `Page ${p}`, "image/jpeg");
             }
 
             text = cleanText(text);
@@ -1006,8 +1024,8 @@ Tip for best results:
           let text = "";
           if (currentMode === "ai") {
             setProgress(50, "Transcribing image with Gemini Vision...");
-            const b64 = canvas.toDataURL("image/png").split(",")[1];
-            text = await callGeminiVision(b64, currentFile.name);
+            const b64 = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+            text = await callGeminiVision(b64, currentFile.name, "image/jpeg");
           } else {
             setProgress(50, "Running OCR on image...");
             const prep = preprocessForOcr(canvas);
