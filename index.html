@@ -928,7 +928,7 @@ Tip for best results:
       updateStats();
 
       let ocrScheduler = null;
-      const numWorkers = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 1));
+      const numWorkers = 4;
       const ensureOcrScheduler = async () => {
         if (ocrScheduler) return ocrScheduler;
         setProgress(5, `Starting ${numWorkers} parallel OCR workers...`);
@@ -1009,8 +1009,8 @@ Tip for best results:
             setProgress((completed / count) * 100, `Done ${completed} / ${count} pages (parallel)...`);
           };
 
-          // Run multiple pages simultaneously (splits work across workers)
-          const concurrency = currentMode === "ai" ? 3 : currentMode === "ocr" ? numWorkers : 2;
+          // Run 4 pages simultaneously (4x parallel workers)
+          const concurrency = 4;
           let nextIdx = 0;
           const runWorker = async () => {
             while (nextIdx < count && !stopRequested) {
