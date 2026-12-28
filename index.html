@@ -528,7 +528,7 @@
             <label class="check"><input type="checkbox" id="optPageHeaders" checked /> Include page headers (<code>=== PAGE 1 ===</code>)</label>
             <label class="check"><input type="checkbox" id="optTables" checked /> Align columns & tables cleanly</label>
             <label class="check"><input type="checkbox" id="optClean" checked /> Fix broken line wraps & extra spaces</label>
-            <label class="check"><input type="checkbox" id="optBoostContrast" checked /> Boost contrast for OCR / scans</label>
+            <label class="check"><input type="checkbox" id="optBoostContrast" /> Boost contrast for dark/noisy photos</label>
           </div>
         </div>
 
@@ -927,16 +927,24 @@ Tip for best results:
       previewPane.innerHTML = "";
       updateStats();
 
-      let ocrWorker = null;
-      const ensureOcr = async () => {
-        if (ocrWorker) return ocrWorker;
-        setProgress(5, "Loading OCR engine...");
-        ocrWorker = await Tesseract.createWorker(ocrLangSelect.value, 1); // OEM 1 = LSTM neural net
-        await ocrWorker.setParameters({
-          tessedit_pageseg_mode: "3", // Fully automatic page segmentation
-          preserve_interword_spaces: "1"
-        });
-        return ocrWorker;
+      let ocrScheduler = null;
+      const numWorkers = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 1));
+      const ensureOcrScheduler = async () => {
+        if (ocrScheduler) return ocrScheduler;
+        setProgress(5, `Starting ${numWorkers} parallel OCR workers...`);
+        ocrScheduler = Tesseract.createScheduler();
+        const workers = await Promise.all(
+          Array.from({ length: numWorkers }, async () => {
+            const w = await Tesseract.createWorker(ocrLangSelect.value, 1);
+            await w.setParameters({
+              tessedit_pageseg_mode: "3",
+              preserve_interword_spaces: "1"
+            });
+            return w;
+          })
+        );
+        workers.forEach((w) => ocrScheduler.addWorker(w));
+        return ocrScheduler;
       };
 
       try {
@@ -969,8 +977,8 @@ Tip for best results:
                 const hiCanvas = await renderPdfPage(p, 2.0);
                 addPreview(hiCanvas, `Page ${p} / ${total} (OCR)`);
                 const prep = preprocessForOcr(hiCanvas);
-                const worker = await ensureOcr();
-                const res = await worker.recognize(prep);
+                const sched = await ensureOcrScheduler();
+                const res = await sched.addJob("recognize", prep);
                 text = res.data.text || "";
               }
             } else if (currentMode === "ocr") {
@@ -978,9 +986,9 @@ Tip for best results:
               canvas = await renderPdfPage(p, 2.0);
               addPreview(canvas, `Page ${p} / ${total} (OCR)`);
               const prep = preprocessForOcr(canvas);
-              const worker = await ensureOcr();
-              setProgress(pctBase + (100 / count) * 0.4, `Running OCR on page ${p}...`);
-              const res = await worker.recognize(prep);
+              const sched = await ensureOcrScheduler();
+              setProgress(pctBase + (100 / count) * 0.4, `Running parallel OCR on page ${p}...`);
+              const res = await sched.addJob("recognize", prep);
               text = res.data.text || "";
             } else if (currentMode === "ai") {
               method = "AI Vision";
@@ -1029,8 +1037,8 @@ Tip for best results:
           } else {
             setProgress(50, "Running OCR on image...");
             const prep = preprocessForOcr(canvas);
-            const worker = await ensureOcr();
-            const res = await worker.recognize(prep);
+            const sched = await ensureOcrScheduler();
+            const res = await sched.addJob("recognize", prep);
             text = res.data.text || "";
           }
           outputEl.value = cleanText(text);
@@ -1049,7 +1057,7 @@ Tip for best results:
         setProgress(0, "Error: " + err.message);
         showToast("Error: " + err.message);
       } finally {
-        if (ocrWorker) await ocrWorker.terminate();
+        if (ocrScheduler) await ocrScheduler.terminate();
         convertBtn.disabled = false;
         stopBtn.classList.add("hidden");
       }
